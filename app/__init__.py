@@ -41,12 +41,12 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     if test_config is not None:
         app.config.update(test_config)
 
-    # from app.routes.calendar import calendar_bp
-    # from app.routes.materials import materials_bp
-    # from app.routes.reminder import reminder_bp
+    from app.routes.calendar import calendar_bp
+    from app.routes.materials import materials_bp
+    from app.routes.reminder import reminder_bp
 
-    # app.register_blueprint(reminder_bp)
-    # app.register_blueprint(calendar_bp)
-    # app.register_blueprint(materials_bp)
+    app.register_blueprint(reminder_bp)
+    app.register_blueprint(calendar_bp)
+    app.register_blueprint(materials_bp)
 
     return app
