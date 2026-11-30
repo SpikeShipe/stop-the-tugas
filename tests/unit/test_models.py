@@ -1,4 +1,4 @@
-"""Unit tests for app.models (SQL shape and argument handling, no live database)."""
+"""Unit tests for app.models (SQL shape, argument handling, and no live database)."""
 
 from __future__ import annotations
 
@@ -171,12 +171,47 @@ def test_delete_pending_reminders_only_targets_unclaimed_rows() -> None:
 def test_material_module_is_create_read_delete_only() -> None:
     public = [name for name in dir(material) if not name.startswith("_")]
     assert not [name for name in public if name.startswith(("update", "edit"))]
-    assert {"create_material", "get_material", "list_materials", "delete_material"} <= set(public)
+    assert {
+        "create_material",
+        "get_material",
+        "get_material_file",
+        "list_materials",
+        "delete_material",
+    } <= set(public)
 
 
-def test_delete_material_returns_deleted_row_for_file_cleanup() -> None:
-    conn = FakeConnection(results=[[{"material_id": 3, "file_pth": "blob/x.pdf"}]])
+def test_create_material_binds_pdf_bytes() -> None:
+    content = b"%PDF-1.7"
+    conn = FakeConnection(results=[[{"material_id": 3, "file_nm": "x.pdf"}]])
+    material.create_material(
+        conn,
+        title="Notes",
+        file_nm="x.pdf",
+        file_data=content,
+        file_sz=len(content),
+        mime_type="application/pdf",
+        course_id=1,
+        creator="Ari",
+    )
+
+    sql, params = conn.calls[0]
+    assert "file_data" in sql
+    assert content not in sql.encode()
+    assert content in params
+
+
+def test_get_material_file_returns_stored_pdf_bytes() -> None:
+    content = b"%PDF-1.7"
+    conn = FakeConnection(results=[[{"file_nm": "x.pdf", "file_data": content}]])
+    row = material.get_material_file(conn, 3)
+
+    assert row == {"file_nm": "x.pdf", "file_data": content}
+    assert conn.calls[0][1] == (3,)
+
+
+def test_delete_material_returns_deleted_row() -> None:
+    conn = FakeConnection(results=[[{"material_id": 3, "file_nm": "x.pdf"}]])
     row = material.delete_material(conn, 3)
     assert row is not None
-    assert row["file_pth"] == "blob/x.pdf"
+    assert row["file_nm"] == "x.pdf"
     assert "RETURNING" in conn.calls[0][0]

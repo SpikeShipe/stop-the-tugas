@@ -15,6 +15,7 @@
 --   VARCHAR2(n)                   -> VARCHAR(n)
 --   CLOB                          -> TEXT
 --   TIMESTAMP WITH TIME ZONE      -> TIMESTAMPTZ
+--   PDF object storage            -> BYTEA (Neon PostgreSQL)
 -- =============================================================================
 
 -- -----------------------------------------------------------------------------
@@ -71,7 +72,7 @@ CREATE TABLE material (
     material_id INTEGER      GENERATED ALWAYS AS IDENTITY,
     title       VARCHAR(200) NOT NULL,
     file_nm     VARCHAR(255) NOT NULL,
-    file_pth    TEXT         NOT NULL,
+    file_data   BYTEA        NOT NULL,
     file_sz     INTEGER      NOT NULL,
     mime_type   VARCHAR(100) NOT NULL,
     uploaded_at TIMESTAMPTZ  NOT NULL DEFAULT now(),
@@ -81,6 +82,7 @@ CREATE TABLE material (
     CONSTRAINT material_course_fk FOREIGN KEY (course_id)
         REFERENCES course (course_id),
     CONSTRAINT material_file_sz_ck CHECK (file_sz > 0 AND file_sz <= 10485760), -- 10 MB
+    CONSTRAINT material_file_data_size_ck CHECK (octet_length(file_data) = file_sz),
     CONSTRAINT material_mime_type_ck CHECK (mime_type = 'application/pdf')
 );
 

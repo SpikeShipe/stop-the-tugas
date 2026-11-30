@@ -34,10 +34,12 @@
 - **Frontend & Client Logic:** HTML5, CSS3, JavaScript (including Service Worker `sw.js` for Web Push), & PyScript
 - **Database:** PostgreSQL hosted on [Neon](https://neon.tech) (modeled with Oracle Data Modeler)
 - **Scheduling & Push:** Scheduled cron jobs (`WIB / Asia/Jakarta`), Web Push API, VAPID, & Service Worker
-- **File Storage:** Persistent object storage (e.g., Vercel Blob / Supabase Storage) for PDFs on serverless deployment (avoiding ephemeral local disk on Vercel)
+- **File Storage:** PDF bytes are stored in Neon PostgreSQL `BYTEA` and served through the API file endpoint; no ephemeral local-disk storage is used in deployment.
 - **Deployment:** [Vercel](https://vercel.com/docs/deployments)
 
-The Flask app factory registers the calendar, materials, and reminder blueprints. Route-backed operations use repositories/operations injected through `app.extensions` (`calendar_repository`, `reminder_repository`, `materials_repository`, and `reminder_operations`). Persistence adapters are not included yet; endpoints that require an unconfigured adapter return `503 Service Unavailable` rather than reporting a successful operation.
+The Flask app factory registers both the legacy `/api/...` routes and the documented `/api/v1` API. Versioned API operations use PostgreSQL models through configured service adapters. Database-dependent endpoints return `503 Service Unavailable` when `DATABASE_URL` is unset; Web Push dispatch returns 503 until a delivery adapter is configured.
+
+Material metadata is stored in Neon alongside each PDF's `BYTEA` content. The API omits the binary data from JSON and returns a `file_url` for preview/download. See [docs/api.md](docs/api.md) for the contract and [migrations/001_material_pdf_bytea.sql](migrations/001_material_pdf_bytea.sql) for the material storage migration. That migration deletes existing material records; back up and review the target database first, and re-upload materials afterward.
 
 ---
 
@@ -47,6 +49,7 @@ Database artifacts created in **Oracle Data Modeler** and adapted for **PostgreS
 
 - **ERD & Oracle Data Modeler Project:** `database/erd/stop_the_tugas.dmd`, the `database/erd/stop_the_tugas/` project folder, and exported diagram image(s) (e.g., `database/erd/erd-diagram.png`).
 - **Physical Schema (DDL):** `database/physical/schema.sql` (and optional seed data in `database/physical/seed.sql`).
+- **Material storage migration:** `migrations/001_material_pdf_bytea.sql` stores PDF bytes in `BYTEA` and clears legacy material rows for re-upload.
 - **Database Notes:** See `database/README.md` for table definitions, `TIMESTAMPTZ` / `WIB` handling, `ON DELETE CASCADE` reminder cleanup, and `claimed_at` cron locking.
 
 ---
@@ -79,8 +82,9 @@ We coordinate work across **Team B**, **Team C**, **Team D**, **UI/UX**, and **F
     - [`ci.yml`](.github/workflows/ci.yml) — GitHub Actions CI running lint and `pytest` on PRs to `dev`
 - [`api/`](api/) — Serverless entrypoint for Vercel deployment
 - [`app/`](app/)
-  - [`__init__.py`](app/__init__.py) — Flask app initialization and configuration
+  - [`__init__.py`](app/__init__.py) — Flask factory and registration of legacy and `/api/v1` routes
   - [`models/`](app/models/) — PostgreSQL (Neon) data access / queries
+  - [`services/api_adapters.py`](app/services/api_adapters.py) — PostgreSQL adapters for `/api/v1`
   - [`routes/`](app/routes/)
     - [`reminder.py`](app/routes/reminder.py) — Push subscription & reminder/cron endpoints (Team B)
     - [`calendar.py`](app/routes/calendar.py) — Calendar & daily/monthly schedule endpoints (Team C)
@@ -97,6 +101,7 @@ We coordinate work across **Team B**, **Team C**, **Team D**, **UI/UX**, and **F
 - [`design/`](design/) — UI/UX notes, design tokens, & screen references
 - [`docs/`](docs/) — Flowcharts, algorithms, & technical documentation
 - [`migrations/`](migrations/) — Database migration / SQL initialization scripts
+- [`requirements-dev.txt`](requirements-dev.txt) — Test and lint dependencies, including pinned Ruff
 - [`tests/`](tests/)
   - [`conftest.py`](tests/conftest.py) — Shared `pytest` fixtures (Flask client, PDFs, WIB time helpers)
   - [`unit/`](tests/unit/) — Unit tests for WIB reminders, calendar rules, and PDF validation

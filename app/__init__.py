@@ -5,7 +5,8 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from flask import Flask
+from flask import Flask, jsonify, request
+from werkzeug.exceptions import HTTPException
 
 WIB = ZoneInfo("Asia/Jakarta")
 MAX_PDF_SIZE_BYTES = 10485760  # 10 MB
@@ -29,12 +30,13 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         VAPID_PRIVATE_KEY=os.environ.get("VAPID_PRIVATE_KEY", ""),
         VAPID_CLAIM_EMAIL=os.environ.get("VAPID_CLAIM_EMAIL", ""),
         CRON_SECRET=os.environ.get("CRON_SECRET", ""),
+        API_SERVICES=None,
         TIMEZONE="Asia/Jakarta",
         MAX_PDF_SIZE_BYTES=MAX_PDF_SIZE_BYTES,
         # Beri ruang ekstra untuk overhead multipart agar validasi 10 MB
         # di service bisa mengembalikan pesan error yang jelas.
         MAX_CONTENT_LENGTH=MAX_PDF_SIZE_BYTES + 1024 * 1024,
-        # Hanya untuk dev lokal; di Vercel gunakan penyimpanan persisten.
+        # Legacy upload route only; /api/v1 stores PDF bytes in Neon BYTEA.
         UPLOAD_FOLDER=str(BASE_DIR / "static" / "uploads"),
     )
 
@@ -48,5 +50,42 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     app.register_blueprint(reminder_bp)
     app.register_blueprint(calendar_bp)
     app.register_blueprint(materials_bp)
+
+    api_services = app.config.get("API_SERVICES")
+    if api_services is None and app.config["DATABASE_URL"]:
+        from app.services.api_adapters import PostgresApiServices
+
+        api_services = PostgresApiServices(app.config["DATABASE_URL"])
+
+    from api.calendar import create_blueprint as create_api_calendar_blueprint
+    from api.courses import create_blueprint as create_api_courses_blueprint
+    from api.materials import create_blueprint as create_api_materials_blueprint
+    from api.reminders import create_blueprint as create_api_reminders_blueprint
+
+    app.register_blueprint(create_api_courses_blueprint(api_services))
+    app.register_blueprint(create_api_calendar_blueprint(api_services))
+    app.register_blueprint(create_api_materials_blueprint(api_services))
+    app.register_blueprint(create_api_reminders_blueprint(api_services))
+
+    @app.errorhandler(404)
+    @app.errorhandler(405)
+    def handle_api_route_errors(error: HTTPException):
+        if not request.path.startswith("/api/v1/"):
+            return error
+        if error.code == 404:
+            return jsonify(
+                {"error": {"code": "not_found", "message": "Endpoint not found."}}
+            ), 404
+        response = jsonify(
+            {
+                "error": {
+                    "code": "method_not_allowed",
+                    "message": "HTTP method is not allowed for this endpoint.",
+                }
+            }
+        )
+        response.status_code = 405
+        response.headers["Allow"] = error.get_response().headers.get("Allow", "")
+        return response
 
     return app

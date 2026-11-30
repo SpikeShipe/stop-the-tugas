@@ -19,12 +19,15 @@ request/response ke kolom PostgreSQL.
 | `agenda` | `agenda_id`, `title`, `agenda_typ`, `description`, `start_dttm`, `end_dttm`, `deadline_dttm`, `class_loc`, `created_at`, `course_id`, `creator` | `course_id` nullable; `creator` wajib; waktu memakai `TIMESTAMPTZ` |
 | `reminder` | `reminder_id`, `reminder_typ`, `scheduled_at`, `created_at`, `agenda_id`, `claimed_at` | Penghapusan agenda menghapus reminder melalui `ON DELETE CASCADE` |
 | `push_subscription` | `subscription_id`, `endpoint`, `p256dh`, `auth`, `created_at` | Tidak terhubung ke akun pengguna |
-| `material` | `material_id`, `title`, `file_nm`, `file_pth`, `file_sz`, `mime_type`, `uploaded_at`, `course_id`, `creator` | `course_id` wajib; PDF saja, maksimal 10 MiB |
+| `material` | `material_id`, `title`, `file_nm`, `file_data`, `file_sz`, `mime_type`, `uploaded_at`, `course_id`, `creator` | `file_data` berisi PDF dalam PostgreSQL `BYTEA`; `course_id` wajib; PDF saja, maksimal 10 MiB |
 
-`file_pth` menyimpan lokasi durable object storage dan response memakai nama
-kolom yang sama. Implementasi tidak boleh menyertakan kredensial dalam nilai
-tersebut; file tetap dapat diakses melalui endpoint file. Tidak ada tabel
-pengguna, login, atau foreign key pengguna pada MVP.
+File PDF disimpan sebagai `material.file_data` pada Neon PostgreSQL. Kolom
+binary tersebut tidak dikirim pada response metadata; response menambahkan
+`file_url` yang menunjuk ke endpoint file. Migrasi dari schema lama menghapus
+row materi yang ada karena file eksternalnya tidak dapat dipulihkan dari
+database, sehingga materi harus diunggah ulang. Cadangkan dan tinjau database
+sebelum menjalankan migrasi. Tidak ada tabel pengguna, login, atau foreign key
+pengguna pada MVP.
 
 ## Konvensi
 
@@ -37,12 +40,14 @@ pengguna, login, atau foreign key pengguna pada MVP.
   WIB, misalnya `2026-12-10T07:15:00+07:00`.
 - Data `course_code` dan `course_name` pada agenda/materi merupakan hasil join
   ke `course`; relasi yang disimpan pada tabel adalah `course_id`.
-- Key `data`, `error`, `timezone`, dan nilai ringkasan operasi adalah envelope
-  atau metadata API, bukan kolom database. Key record di dalamnya memakai nama
-  kolom schema, kecuali nilai joined course yang tetap memakai nama kolom tabel
-  `course`.
-- Endpoint yang memerlukan adapter database, Web Push, atau object storage
-  mengembalikan `503 service_unavailable` bila adapter belum dikonfigurasi.
+- Key `data`, `error`, `timezone`, nilai ringkasan operasi, dan `file_url`
+  adalah envelope atau metadata API, bukan kolom database. Key record di
+  dalamnya memakai nama kolom schema, kecuali nilai joined course yang tetap
+  memakai nama kolom tabel `course`. `file_data` tidak pernah dikirim sebagai
+  JSON.
+- Endpoint yang memerlukan adapter database atau Web Push mengembalikan
+  `503 service_unavailable` bila adapter belum dikonfigurasi. Web Push dispatch
+  tetap unavailable sampai adapter delivery tersedia.
 
 ## 1. Mata kuliah
 
@@ -401,10 +406,10 @@ Penghapusan agenda menghapus row reminder terkait melalui foreign key
 Materi hanya menyediakan Create, Read, dan Delete; tidak ada endpoint Update.
 Kolom `material.course_id` wajib. File harus berekstensi `.pdf`, memiliki MIME
 `application/pdf`, diawali signature `%PDF-`, dan berukuran 1-10485760 byte.
-Object storage harus persisten pada deployment serverless.
+File bytes disimpan persisten di Neon PostgreSQL sebagai `BYTEA`.
 
-Metadata response menggunakan nama kolom tabel, termasuk `file_pth`. Nilainya
-berupa lokasi durable object storage dan tidak boleh memuat kredensial.
+Metadata response tidak menyertakan kolom binary `file_data`; response
+menyediakan `file_url` untuk membaca PDF.
 
 ### Daftar materi
 
@@ -424,7 +429,7 @@ Response `200` (contoh hasil upload; seed PR #20 tidak menambahkan materi):
       "file_sz": 245760,
       "mime_type": "application/pdf",
       "uploaded_at": "2026-11-29T14:00:00+07:00",
-      "file_pth": "https://storage.example/materials/catatan-basis-data.pdf",
+      "file_url": "/api/v1/materials/1/file",
       "course_id": 5,
       "course_code": "SVRI261105",
       "course_name": "Basis Data",
@@ -434,8 +439,7 @@ Response `200` (contoh hasil upload; seed PR #20 tidak menambahkan materi):
 }
 ```
 
-`material_id`, `uploaded_at`, dan URL object storage pada `file_pth` di contoh
-bersifat ilustratif.
+`material_id` dan `uploaded_at` pada contoh bersifat ilustratif.
 Response daftar dapat berupa `{"data": []}`.
 
 ### Upload materi
@@ -449,7 +453,7 @@ Request `multipart/form-data`:
 | `course_id` | integer (text) | Ya | `material.course_id`, harus merujuk ke `course.course_id` |
 | `title` | string (text) | Ya | `material.title` |
 | `creator` | string (text) | Ya | `material.creator`, metadata input/localStorage |
-| `file` | binary | Ya | `file_nm`, `file_sz`, `mime_type`, dan `file_pth` storage |
+| `file` | binary | Ya | `file_nm`, `file_sz`, `mime_type`, dan `file_data` BYTEA |
 
 Response `201`:
 
@@ -459,14 +463,14 @@ Response `201`:
     "material_id": 1,
     "title": "Catatan Basis Data",
     "file_nm": "catatan-basis-data.pdf",
-    "file_pth": "https://storage.example/materials/catatan-basis-data.pdf",
     "file_sz": 245760,
     "mime_type": "application/pdf",
     "uploaded_at": "2026-11-29T14:00:00+07:00",
     "course_id": 5,
     "course_code": "SVRI261105",
     "course_name": "Basis Data",
-    "creator": "Ari"
+    "creator": "Ari",
+    "file_url": "/api/v1/materials/1/file"
   }
 }
 ```
@@ -487,14 +491,14 @@ Contoh response `200` untuk `GET /api/v1/materials/1`:
     "material_id": 1,
     "title": "Catatan Basis Data",
     "file_nm": "catatan-basis-data.pdf",
-    "file_pth": "https://storage.example/materials/catatan-basis-data.pdf",
     "file_sz": 245760,
     "mime_type": "application/pdf",
     "uploaded_at": "2026-11-29T14:00:00+07:00",
     "course_id": 5,
     "course_code": "SVRI261105",
     "course_name": "Basis Data",
-    "creator": "Ari"
+    "creator": "Ari",
+    "file_url": "/api/v1/materials/1/file"
   }
 }
 ```
@@ -548,4 +552,4 @@ Semua error JSON menggunakan bentuk:
 | `405` | `method_not_allowed` | Method HTTP tidak didukung |
 | `413` | `file_too_large` | Ukuran request melebihi batas upload |
 | `415` | `unsupported_media_type` / `invalid_pdf` | MIME, ekstensi, atau signature file bukan PDF |
-| `503` | `service_unavailable` | Adapter database, Web Push, atau object storage belum tersedia |
+| `503` | `service_unavailable` | Adapter database atau Web Push belum tersedia |

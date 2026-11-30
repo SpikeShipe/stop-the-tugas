@@ -62,10 +62,11 @@ def insert_reminder(conn: Any, agenda_id: int, kind: str, when: datetime) -> int
 
 
 def insert_material(conn: Any, course_id: int, size: int, mime: str) -> None:
+    content = b"%PDF-" + b"0" * max(size - 5, 0)
     conn.execute(
-        "INSERT INTO material (title, file_nm, file_pth, file_sz, mime_type, "
-        "course_id, creator) VALUES ('t', 'a.pdf', 'materials/a.pdf', %s, %s, %s, 'x')",
-        (size, mime, course_id),
+        "INSERT INTO material (title, file_nm, file_data, file_sz, mime_type, "
+        "course_id, creator) VALUES ('t', 'a.pdf', %s, %s, %s, %s, 'x')",
+        (content, size, mime, course_id),
     )
 
 
