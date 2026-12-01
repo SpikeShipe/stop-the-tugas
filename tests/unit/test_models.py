@@ -180,32 +180,41 @@ def test_material_module_is_create_read_delete_only() -> None:
     } <= set(public)
 
 
-def test_create_material_binds_pdf_bytes() -> None:
-    content = b"%PDF-1.7"
-    conn = FakeConnection(results=[[{"material_id": 3, "file_nm": "x.pdf"}]])
+def test_create_material_stores_api_file_path_not_pdf_bytes() -> None:
+    file_path = "/api/v1/materials/3/file"
+    conn = FakeConnection(
+        results=[
+            [{"material_id": 3}],
+            [{"material_id": 3, "file_pth": file_path}],
+        ]
+    )
     material.create_material(
         conn,
         title="Notes",
         file_nm="x.pdf",
-        file_data=content,
-        file_sz=len(content),
+        file_sz=len(b"%PDF-1.7"),
         mime_type="application/pdf",
         course_id=1,
         creator="Ari",
     )
 
-    sql, params = conn.calls[0]
-    assert "file_data" in sql
-    assert content not in sql.encode()
-    assert content in params
+    insert_sql, insert_params = conn.calls[0]
+    update_sql, update_params = conn.calls[1]
+    assert "file_pth" in insert_sql
+    assert "file_data" not in insert_sql
+    assert "UPDATE material" in update_sql
+    assert file_path in update_params
+    assert b"%PDF-1.7" not in insert_params
 
 
-def test_get_material_file_returns_stored_pdf_bytes() -> None:
-    content = b"%PDF-1.7"
-    conn = FakeConnection(results=[[{"file_nm": "x.pdf", "file_data": content}]])
+def test_get_material_file_returns_api_path_and_filename() -> None:
+    file_path = "/api/v1/materials/3/file"
+    conn = FakeConnection(results=[[{"file_nm": "x.pdf", "file_pth": file_path}]])
     row = material.get_material_file(conn, 3)
 
-    assert row == {"file_nm": "x.pdf", "file_data": content}
+    assert row == {"file_nm": "x.pdf", "file_pth": file_path}
+    assert "file_pth" in conn.calls[0][0]
+    assert "file_data" not in conn.calls[0][0]
     assert conn.calls[0][1] == (3,)
 
 

@@ -9,13 +9,15 @@
 --   * Reminders are removed automatically with their agenda (ON DELETE CASCADE).
 --   * Cron dispatch uses reminder.claimed_at + FOR UPDATE SKIP LOCKED.
 --   * Materials are CRD only (no update flow); only PDF <= 10 MB is accepted.
+--   * Material PDF files are stored in private S3-compatible object storage;
+--     material.file_pth stores the API file endpoint, not binary content.
 --
 -- Oracle -> PostgreSQL type mapping:
 --   INTEGER (PK)                  -> INTEGER GENERATED ALWAYS AS IDENTITY
 --   VARCHAR2(n)                   -> VARCHAR(n)
 --   CLOB                          -> TEXT
 --   TIMESTAMP WITH TIME ZONE      -> TIMESTAMPTZ
---   PDF object storage            -> BYTEA (Neon PostgreSQL)
+--   PDF object storage            -> S3-compatible object storage
 -- =============================================================================
 
 -- -----------------------------------------------------------------------------
@@ -72,7 +74,7 @@ CREATE TABLE material (
     material_id INTEGER      GENERATED ALWAYS AS IDENTITY,
     title       VARCHAR(200) NOT NULL,
     file_nm     VARCHAR(255) NOT NULL,
-    file_data   BYTEA        NOT NULL,
+    file_pth    TEXT         NOT NULL,
     file_sz     INTEGER      NOT NULL,
     mime_type   VARCHAR(100) NOT NULL,
     uploaded_at TIMESTAMPTZ  NOT NULL DEFAULT now(),
@@ -82,7 +84,6 @@ CREATE TABLE material (
     CONSTRAINT material_course_fk FOREIGN KEY (course_id)
         REFERENCES course (course_id),
     CONSTRAINT material_file_sz_ck CHECK (file_sz > 0 AND file_sz <= 10485760), -- 10 MB
-    CONSTRAINT material_file_data_size_ck CHECK (octet_length(file_data) = file_sz),
     CONSTRAINT material_mime_type_ck CHECK (mime_type = 'application/pdf')
 );
 

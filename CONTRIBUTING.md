@@ -51,7 +51,7 @@ Before starting or reviewing a PR, verify it respects our MVP boundaries:
 - **No Login System:** Do not add user authentication, login screens, user accounts, or `USER` foreign keys to core MVP flows.
 - **CRD Without Update on Materials:** Do not implement edit/update endpoints or UI flows for uploaded study materials or their metadata.
 - **Timezone Consistency:** Always interpret and display schedules and reminders in **`WIB (Asia/Jakarta)`** and store timestamps unambiguously (`TIMESTAMPTZ` in PostgreSQL).
-- **Serverless Safety:** Never rely on ephemeral local filesystem writes in production on Vercel—store PDF bytes in Neon PostgreSQL `BYTEA` and keep secrets in environment variables.
+- **Serverless Safety:** Never rely on ephemeral local filesystem writes in production on Vercel—store PDF objects in private S3-compatible Object Storage, keep only metadata and the API retrieval path in Neon PostgreSQL, and keep credentials in environment variables.
 
 ---
 

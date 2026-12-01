@@ -62,11 +62,11 @@ def insert_reminder(conn: Any, agenda_id: int, kind: str, when: datetime) -> int
 
 
 def insert_material(conn: Any, course_id: int, size: int, mime: str) -> None:
-    content = b"%PDF-" + b"0" * max(size - 5, 0)
     conn.execute(
-        "INSERT INTO material (title, file_nm, file_data, file_sz, mime_type, "
-        "course_id, creator) VALUES ('t', 'a.pdf', %s, %s, %s, %s, 'x')",
-        (content, size, mime, course_id),
+        "INSERT INTO material (title, file_nm, file_pth, file_sz, mime_type, "
+        "course_id, creator) VALUES ('t', 'a.pdf', '/api/v1/materials/1/file', "
+        "%s, %s, %s, 'x')",
+        (size, mime, course_id),
     )
 
 
@@ -155,6 +155,19 @@ def test_material_accepts_exactly_10_mb_pdf(conn: Any) -> None:
     course_id = insert_course(conn)
     insert_material(conn, course_id, 10485760, "application/pdf")
     assert scalar(conn, "SELECT count(*) FROM material") == 1
+
+
+def test_material_schema_stores_file_endpoint_not_binary_content(conn: Any) -> None:
+    columns = {
+        row[0]
+        for row in conn.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = current_schema() AND table_name = 'material'"
+        ).fetchall()
+    }
+
+    assert "file_pth" in columns
+    assert "file_data" not in columns
 
 
 def test_course_with_material_cannot_be_deleted(conn: Any) -> None:

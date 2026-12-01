@@ -11,6 +11,10 @@ from werkzeug.datastructures import FileStorage
 
 from app.models import agenda, course, db, material, push_subscription, reminder
 from app.services.materials_service import validate_pdf
+from app.services.object_storage import (
+    ObjectStorageNotConfiguredError,
+    S3ObjectStorage,
+)
 from app.services.reminder_service import build_reminders
 
 WIB = ZoneInfo("Asia/Jakarta")
@@ -32,17 +36,27 @@ def _json_record(row: dict[str, Any]) -> dict[str, Any]:
 
 def _material_record(row: dict[str, Any]) -> dict[str, Any]:
     record = _json_record(row)
-    record["file_url"] = f"/api/v1/materials/{record['material_id']}/file"
+    record["file_url"] = record["file_pth"]
     return record
 
 
 class PostgresApiServices:
     """Implement supported API operations with the existing PostgreSQL models."""
 
-    def __init__(self, database_url: str) -> None:
+    def __init__(
+        self, database_url: str, object_storage: S3ObjectStorage | None = None
+    ) -> None:
         if not database_url:
             raise ValueError("DATABASE_URL is required for PostgreSQL API services.")
         self.database_url = database_url
+        self.object_storage = object_storage
+
+    def _object_storage(self) -> S3ObjectStorage:
+        if self.object_storage is None:
+            raise ObjectStorageNotConfiguredError(
+                "S3-compatible object storage is not configured."
+            )
+        return self.object_storage
 
     def _connection(self) -> ContextManager[db.Connection]:
         return closing(db.get_connection(self.database_url))
@@ -112,6 +126,7 @@ class PostgresApiServices:
     def upload_material(
         self, *, course_id: int, title: str, creator: str, file: FileStorage
     ) -> dict[str, Any]:
+        object_storage = self._object_storage()
         content = file.read()
         file_name = file.filename or ""
         content_type = file.mimetype or ""
@@ -124,12 +139,12 @@ class PostgresApiServices:
                 conn,
                 title=title,
                 file_nm=file_name,
-                file_data=content,
                 file_sz=file_size,
                 mime_type="application/pdf",
                 course_id=course_id,
                 creator=creator,
             )
+            object_storage.put_pdf(int(created["material_id"]), content)
             result = material.get_material(conn, int(created["material_id"]))
             if result is None:
                 raise RuntimeError("Created material could not be read back.")
@@ -141,14 +156,20 @@ class PostgresApiServices:
             return _material_record(row) if row is not None else None
 
     def get_material_file(self, material_id: int) -> tuple[bytes, str] | None:
+        object_storage = self._object_storage()
         with self._connection() as conn:
             row = material.get_material_file(conn, material_id)
             if row is None:
                 return None
-            return row["file_data"], row["file_nm"]
+            return object_storage.get_pdf(material_id), row["file_nm"]
 
     def delete_material(self, material_id: int) -> bool:
+        object_storage = self._object_storage()
         with self._connection() as conn, db.transaction(conn):
+            row = material.get_material_file(conn, material_id)
+            if row is None:
+                return False
+            object_storage.delete_pdf(material_id)
             return material.delete_material(conn, material_id) is not None
 
     def save_subscription(self, payload: dict[str, str]) -> dict[str, Any]:

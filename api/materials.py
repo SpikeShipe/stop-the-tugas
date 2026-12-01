@@ -11,6 +11,11 @@ from flask.typing import ResponseReturnValue
 from werkzeug.datastructures import FileStorage
 from werkzeug.exceptions import RequestEntityTooLarge
 
+from app.services.object_storage import (
+    ObjectStorageError,
+    ObjectStorageNotConfiguredError,
+)
+
 try:
     from .common import (
         error_response,
@@ -130,6 +135,8 @@ def create_blueprint(services: Any) -> Blueprint:
             return error_response("not_found", str(exc), 404)
         except ValueError as exc:
             return error_response("validation_error", str(exc), 400)
+        except (ObjectStorageError, ObjectStorageNotConfiguredError):
+            return unavailable()
         return success_response(data, 201)
 
     @blueprint.get("/api/v1/materials/<int:material_id>")
@@ -147,7 +154,12 @@ def create_blueprint(services: Any) -> Blueprint:
         handler = require_adapter(services, "get_material_file")
         if handler is None:
             return unavailable()
-        material_file = handler(material_id)
+        try:
+            material_file = handler(material_id)
+        except LookupError as exc:
+            return error_response("not_found", str(exc), 404)
+        except (ObjectStorageError, ObjectStorageNotConfiguredError):
+            return unavailable()
         if material_file is None:
             return error_response("not_found", "Materi tidak ditemukan.", 404)
         content, filename = material_file
@@ -163,7 +175,10 @@ def create_blueprint(services: Any) -> Blueprint:
         handler = require_adapter(services, "delete_material")
         if handler is None:
             return unavailable()
-        deleted = handler(material_id)
+        try:
+            deleted = handler(material_id)
+        except (ObjectStorageError, ObjectStorageNotConfiguredError):
+            return unavailable()
         if deleted is False:
             return error_response("not_found", "Materi tidak ditemukan.", 404)
         return success_response({"deleted": True})
